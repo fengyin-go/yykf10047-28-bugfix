@@ -29,3 +29,5 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 客户端为同一次业务请求生成的重试键；回包中断后重试可查回原决定。
+    request_key: str | None = None

@@ -86,6 +86,46 @@
       </form>
     </div>
 
+    <div v-if="meta.key === 'conclusion' || meta.key === 'protocol'" class="panel" data-testid="ledger-panel">
+      <header class="page-head">
+        <div>
+          <h3>结论审核台账</h3>
+          <p class="page-desc">按编号核对每条已确认结论实际采用的方案记录与版本。</p>
+        </div>
+      </header>
+      <form class="filter-bar" @submit.prevent="loadLedger">
+        <label class="filter-item">
+          <span>结论编号</span>
+          <input v-model="ledgerConclusionCode" data-testid="ledger-conclusion-code" placeholder="按结论编号核对" />
+        </label>
+        <label class="filter-item">
+          <span>方案编号</span>
+          <input v-model="ledgerProtocolCode" data-testid="ledger-protocol-code" placeholder="按方案编号核对" />
+        </label>
+        <button class="btn" data-testid="ledger-query" type="submit">核对</button>
+      </form>
+      <div class="table-scroll"><table class="data-table" data-testid="ledger-table">
+        <thead>
+          <tr>
+            <th>结论编号</th><th>方案编号</th><th>方案版本</th><th>方案记录</th><th>采用记录</th><th>状态</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="reference in ledgerRows" :key="reference.id">
+            <td>{{ reference.conclusion_code }}（{{ reference.conclusion_id }}）</td>
+            <td>{{ reference.protocol_code }}</td>
+            <td>{{ reference.protocol_version }}</td>
+            <td>{{ reference.protocol_id }}</td>
+            <td>{{ reference.id }}</td>
+            <td>{{ reference.active ? '生效' : '已失效' }}</td>
+          </tr>
+          <tr v-if="!ledgerRows.length">
+            <td colspan="6" class="empty-state">没有匹配的采用记录</td>
+          </tr>
+        </tbody>
+      </table></div>
+    </div>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -99,11 +139,12 @@ import { computed, onMounted, ref } from 'vue'
 import {
   createEntry,
   downloadEntries,
+  listConclusionReferences,
   listEntries,
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
-import type { EntryRow } from '@/data/types'
+import type { ConclusionReference, EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -129,6 +170,24 @@ const statusSummary = computed(() =>
     count: rows.value.filter((row) => String(row.status) === status).length,
   })),
 )
+
+const ledgerRows = ref<ConclusionReference[]>([])
+const ledgerConclusionCode = ref('')
+const ledgerProtocolCode = ref('')
+const showLedger = meta.key === 'conclusion' || meta.key === 'protocol'
+
+async function loadLedger() {
+  if (!showLedger) return
+  errorMessage.value = ''
+  try {
+    const filters: Record<string, string> = {}
+    if (ledgerConclusionCode.value.trim()) filters.conclusion_code = ledgerConclusionCode.value.trim()
+    if (ledgerProtocolCode.value.trim()) filters.protocol_code = ledgerProtocolCode.value.trim()
+    ledgerRows.value = await listConclusionReferences(filters)
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '结论审核台账读取失败'
+  }
+}
 
 function resetFilters() {
   filters.value = {}
@@ -171,6 +230,7 @@ async function runAction(action: string, row: EntryRow) {
     const result = await applyAction(meta.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)
     await reload()
+    await loadLedger()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
   }
@@ -190,5 +250,8 @@ async function reload() {
   }
 }
 
-onMounted(reload)
+onMounted(() => {
+  void reload()
+  void loadLedger()
+})
 </script>

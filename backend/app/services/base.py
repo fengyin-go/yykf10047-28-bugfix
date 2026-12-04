@@ -39,10 +39,14 @@ class BaseModuleService:
             rows = [row for row in rows if row.get("status") == status]
         total = len(rows)
         start = (page - 1) * size
-        return rows[start:start + size], total
+        return [self.decorate(row) for row in rows[start:start + size]], total
 
     def get_entry(self, entry_id: int) -> dict[str, Any] | None:
-        return store.find(self.MODULE, entry_id)
+        return self.decorate(store.find(self.MODULE, entry_id))
+
+    def decorate(self, row: dict[str, Any] | None) -> dict[str, Any] | None:
+        """返回记录副本；子类可附加只读的跨模块引用信息。"""
+        return dict(row) if row is not None else None
 
     def create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         with store.edit(self.MODULE):
@@ -63,11 +67,21 @@ class BaseModuleService:
         entry["abnormal"] = False
         rows.append(entry)
         self.after_create(entry)
-        return entry, []
+        return self.decorate(entry), []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+    def run_action(
+        self, entry_id: int, action: str, request_key: str | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
+        with store.edit(self.MODULE) as tx:
+            if request_key:
+                tx.scratch["request_key"] = request_key
+                receipt = store.get_receipt(self.MODULE, entry_id, action, request_key)
+                if receipt is not None:
+                    return receipt["entry"] if receipt["ok"] else None, receipt["message"]
+            result = self._run_action(entry_id, action)
+            if request_key:
+                store.save_receipt(self.MODULE, entry_id, action, request_key, result)
+            return result
 
     def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
@@ -84,11 +98,15 @@ class BaseModuleService:
             if any(row.get(field) == entry[field] and row['status'] == hold['source_status']
                    for row in store.rows(hold['source'])):
                 return None, hold['message']
+        # 业务校验必须在状态变更之前完成：校验失败时记录保持原状态。
+        blocked = self.validate_action(entry, action)
+        if blocked:
+            return None, blocked
         entry["status"] = target
         entry["pending"] = target not in ("已确认", self.STATUS_ORDER[-1])
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
         self.after_action(entry, action)
-        return entry, f"{self.ENTITY}已{action}"
+        return self.decorate(entry), f"{self.ENTITY}已{action}"
 
     def domain_snapshot(self) -> dict[str, Any]:
         """返回本模块的状态统计与业务对象，供其他模块读取。"""
@@ -109,6 +127,10 @@ class BaseModuleService:
 
     def after_create(self, entry):
         pass
+
+    def validate_action(self, entry, action):
+        """动作前置校验；返回非空字符串表示拒绝并保持当前状态。"""
+        return None
 
     def after_action(self, entry, action):
         pass

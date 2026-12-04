@@ -31,6 +31,21 @@ export type PageResult = {
 export type ActionResult = {
   ok: boolean
   message: string
+  entry?: EntryRow | null
+}
+
+export type ConclusionReference = {
+  id: number
+  conclusion_id: number
+  conclusion_code: string
+  protocol_id: number
+  protocol_code: string
+  protocol_version: string
+  label: string
+  active: number
+  request_key: string | null
+  created_at: string
+  snapshot: Record<string, unknown>
 }
 
 export type OverviewResult = {

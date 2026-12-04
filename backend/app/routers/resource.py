@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
 from app.services import service_for
+from app.store import store
 
 router = APIRouter(prefix="/api", tags=["业务资源"])
 
@@ -19,6 +20,38 @@ def require_service(module: str):
     if service is None:
         raise HTTPException(status_code=404, detail=f"未知业务模块：{module}")
     return service
+
+
+@router.get("/conclusion-references", response_model=PageResult[dict])
+def list_conclusion_references(
+    conclusion_id: int | None = Query(default=None),
+    protocol_id: int | None = Query(default=None),
+    conclusion_code: str | None = Query(default=None),
+    protocol_code: str | None = Query(default=None),
+    active_only: bool = Query(default=True),
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=20, ge=1, le=200),
+) -> PageResult[dict]:
+    """结论审核台账：按结论编号或方案编号回查实际采用的批准版本。"""
+    references = store.all_references(
+        conclusion_code=conclusion_code,
+        protocol_code=protocol_code,
+        conclusion_id=conclusion_id,
+        protocol_id=protocol_id,
+        active_only=active_only,
+    )
+    start = (page - 1) * size
+    return PageResult(
+        items=references[start:start + size], total=len(references), page=page, size=size)
+
+
+@router.get("/conclusion-references/{reference_id}", response_model=dict)
+def get_conclusion_reference(reference_id: int) -> dict[str, Any]:
+    """单条采用记录：含采用时的方案快照，结论撤回后仍可核对原版。"""
+    reference = store.get_reference(reference_id)
+    if reference is None:
+        raise HTTPException(status_code=404, detail=f"采用记录 {reference_id} 不存在")
+    return reference
 
 
 @router.get("/{module}", response_model=PageResult[dict])
@@ -94,5 +127,8 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action(
+        entry_id, payload.action.strip(), request_key=payload.request_key)
     return ActionResult(ok=entry is not None, message=message, entry=entry)
+
+

@@ -1,6 +1,6 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
-import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type { ActionResult, ConclusionReference, EntryRow, OverviewResult, PageResult } from '@/data/types'
 
 export { moduleMeta }
 
@@ -38,12 +38,31 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  requestKey?: string,
 ): Promise<ActionResult> {
+  // 同一次业务操作的请求键：回包中断后用同一个键重试，后端回放原决定。
+  const keyId = requestKey ?? `${key}-${id}-${action}-${Date.now()}-${Math.random().toString(36).slice(2)}`
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, request_key: keyId }),
   })
   return await response.json()
+}
+
+export async function listConclusionReferences(
+  filters: { conclusion_code?: string; protocol_code?: string } = {},
+): Promise<ConclusionReference[]> {
+  const query = new URLSearchParams(filters)
+  query.set('size', '200')
+  const items: ConclusionReference[] = []
+  for (let page = 1; ; page++) {
+    query.set('page', String(page))
+    const response = await request(`/api/conclusion-references?${query}`)
+    if (!response.ok) throw new Error('结论审核台账读取失败')
+    const result: PageResult & { items: ConclusionReference[] } = await response.json()
+    items.push(...result.items)
+    if (!result.items.length || items.length >= result.total) return items
+  }
 }
 
 export async function downloadEntries(
